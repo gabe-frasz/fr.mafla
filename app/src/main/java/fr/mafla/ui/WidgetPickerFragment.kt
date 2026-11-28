@@ -29,6 +29,7 @@ import fr.mafla.R
 import fr.mafla.databinding.FragmentWidgetPickerBinding
 import fr.mafla.databinding.ItemWidgetPickerAppBinding
 import fr.mafla.databinding.ItemWidgetPickerWidgetBinding
+import fr.mafla.helper.WidgetContext
 import fr.mafla.helper.WidgetSizes
 import fr.mafla.helper.appLabel
 import fr.mafla.helper.appLabelMatches
@@ -271,7 +272,7 @@ class WidgetPickerFragment : BaseFragment() {
             // Newer widgets may only describe their preview as a layout: draw it live
             if (image == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && info.previewLayout != 0) {
                 try {
-                    val preview = AppWidgetHostView(context).apply {
+                    val preview = AppWidgetHostView(WidgetContext(context)).apply {
                         setAppWidget(AppWidgetManager.INVALID_APPWIDGET_ID, info)
                         updateAppWidget(RemoteViews(info.provider.packageName, info.previewLayout))
                     }

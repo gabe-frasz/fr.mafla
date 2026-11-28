@@ -5,9 +5,11 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.LauncherApps
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import kotlin.math.abs
@@ -55,10 +57,24 @@ class MaflaWidgetHost private constructor(context: Context) : AppWidgetHost(cont
 }
 
 /**
+ * The [base] context with the platform's own layout inflater, for widget views. The one that
+ * comes with an AppCompat activity swaps ImageView and others for AppCompat's versions, whose
+ * methods widgets aren't allowed to call: the system then shows "Couldn't add widget" in place
+ * of any widget that tries.
+ */
+class WidgetContext(base: Context) : ContextWrapper(base) {
+
+    private val inflater by lazy { LayoutInflater.from(applicationContext).cloneInContext(this) }
+
+    override fun getSystemService(name: String): Any? =
+        if (name == LAYOUT_INFLATER_SERVICE) inflater else super.getSystemService(name)
+}
+
+/**
  * A widget on the panel. Touching and holding it without moving calls [onLongPress] (the panel
  * enters edit mode); while [editing], the widget's own views get no touches at all.
  */
-class PanelWidgetHostView(context: Context) : AppWidgetHostView(context) {
+class PanelWidgetHostView(context: Context) : AppWidgetHostView(WidgetContext(context)) {
 
     var onLongPress: (() -> Unit)? = null
 
