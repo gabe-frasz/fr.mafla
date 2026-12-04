@@ -67,6 +67,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** The home button was pressed: the panel goes back to the home screen. */
     val closeWidgetsPanel = SingleLiveEvent<Unit?>()
+
+    /**
+     * The app list inside the home screen is open. Kept here so it stays open while the home
+     * screen's view is rebuilt (on the way back from the group editor, say).
+     */
+    var appListOpen = false
+
+    /** The launcher went to the background or home was pressed: the app list slides away. */
+    val closeAppList = SingleLiveEvent<Unit?>()
     // Home button for recents feature disabled
     // val showRecentApps = SingleLiveEvent<Unit?>()
 

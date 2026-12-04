@@ -5,6 +5,13 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -19,11 +26,18 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * Holds the home screen (first child) and the widgets panel (second child). A sideways drag
- * brings the panel in from the right edge under the finger while the home screen drifts a
- * quarter of the way left and fades out. Letting go settles it open or closed: the way a fast
- * swipe was going, or else whichever side is nearer. A scrim behind both deepens as the panel
- * opens, so the panel reads over any wallpaper.
+ * Holds a screen (first child) and a panel (second child) that a drag brings in over it. The
+ * panel comes in from the right edge (`app:panelEdge="end"`, the default: a sideways drag) or
+ * from the bottom edge (`app:panelEdge="bottom"`: an upwards drag), under the finger, while the
+ * screen fades out. By default the screen also drifts a quarter of the way the other way
+ * (`app:panelScreenShift`); it can zoom out a little instead (`app:panelScreenScale`). Letting
+ * go settles it open or closed (`app:panelSettleDuration`): the way a fast swipe was going, or
+ * else whichever side is nearer. A scrim behind both deepens as the panel opens, so the panel
+ * reads over any wallpaper.
+ *
+ * A panel from the bottom edge can also hide the screen where it covers it
+ * (`app:panelScreenMask`): the screen dissolves across a soft edge just inside the panel's top,
+ * so the two never show through each other.
  */
 class SwipePanelLayout @JvmOverloads constructor(
     context: Context,
@@ -34,14 +48,26 @@ class SwipePanelLayout @JvmOverloads constructor(
     interface Listener {
         /** The panel is now headed open or closed, after a drag or from code. */
         fun onPanelTarget(open: Boolean)
+
+        /** The finger took hold of the panel: a drag is about to move it. */
+        fun onDragStart() = Unit
+
+        /** The panel came to rest, open or closed. */
+        fun onPanelSettled(open: Boolean) = Unit
     }
 
     var listener: Listener? = null
 
-    /** When false, a leftwards drag on the home screen is left alone (it opens an app instead). */
+    /** When false, a drag that would open the panel is left alone (it may mean something else). */
     var canOpen = true
 
-    /** 0 is the home screen, 1 the panel fully open. */
+    /**
+     * Asked before a drag that would close the panel. False leaves the drag to the panel's
+     * content: a list that can still scroll back, say.
+     */
+    var canClose: () -> Boolean = { true }
+
+    /** 0 is the screen alone, 1 the panel fully open. */
     var progress = 0f
         private set
 
@@ -49,19 +75,58 @@ class SwipePanelLayout @JvmOverloads constructor(
     var isOpen = false
         private set
 
+    /** The panel moves up and down (from the bottom edge) rather than sideways. */
+    private val vertical: Boolean
+
+    /** How far the screen drifts away as the panel opens, as a share of the panel's length. */
+    private val screenShift: Float
+
+    /** The screen's scale once it has faded out. */
+    private val screenScale: Float
+
+    /** Settling the whole way, in ms. */
+    private val settleDuration: Int
+
+    /** The soft edge, inside the panel's top, across which the screen dissolves. 0: no mask. */
+    private val screenMask: Float
+
+    /** Erases the screen under the soft edge: keeps it at the edge's top, none at its bottom. */
+    private val maskPaint = Paint()
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val flingVelocity = FLING_DP_PER_SECOND * resources.displayMetrics.density
     private var velocityTracker: VelocityTracker? = null
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
-    private var dragStartX = 0f
+    private var dragStart = 0f
     private var dragStartProgress = 0f
+    private var dragSize = 1
     private var settleAnimator: ValueAnimator? = null
     private var motionEnabled = true
     private val scrim = ColorDrawable(0)
 
+    /** The panel's length along the drag: what a drag covers from closed to open. */
+    private val size get() = if (vertical) height else width
+
     init {
+        val a = context.obtainStyledAttributes(attrs, R.styleable.SwipePanelLayout, defStyleAttr, 0)
+        vertical = a.getInt(R.styleable.SwipePanelLayout_panelEdge, EDGE_END) == EDGE_BOTTOM
+        screenShift = a.getFloat(R.styleable.SwipePanelLayout_panelScreenShift, DEFAULT_SCREEN_SHIFT)
+        screenScale = a.getFloat(R.styleable.SwipePanelLayout_panelScreenScale, 1f)
+        settleDuration = a.getInteger(
+            R.styleable.SwipePanelLayout_panelSettleDuration,
+            resources.getInteger(R.integer.motion_panel),
+        )
+        screenMask =
+            if (vertical) a.getDimension(R.styleable.SwipePanelLayout_panelScreenMask, 0f) else 0f
+        a.recycle()
+        if (screenMask > 0f) {
+            maskPaint.shader = LinearGradient(
+                0f, 0f, 0f, screenMask, Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP,
+            )
+            maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+        }
         background = scrim
         applyProgress()
     }
@@ -89,7 +154,7 @@ class SwipePanelLayout @JvmOverloads constructor(
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        // The panel's offset depends on the width
+        // The panel's offset depends on the size
         applyProgress()
     }
 
@@ -99,7 +164,7 @@ class SwipePanelLayout @JvmOverloads constructor(
                 startTracking(ev)
                 // Caught while settling: carry on from wherever it is
                 if (settleAnimator?.isRunning == true) {
-                    beginDrag(ev.x)
+                    beginDrag(ev)
                     return true
                 }
             }
@@ -107,7 +172,7 @@ class SwipePanelLayout @JvmOverloads constructor(
             MotionEvent.ACTION_MOVE -> {
                 velocityTracker?.addMovement(ev)
                 if (shouldDrag(ev)) {
-                    beginDrag(ev.x)
+                    beginDrag(ev)
                     return true
                 }
             }
@@ -128,9 +193,9 @@ class SwipePanelLayout @JvmOverloads constructor(
                 velocityTracker?.addMovement(ev)
                 if (!dragging) {
                     if (!shouldDrag(ev)) return true
-                    beginDrag(ev.x)
+                    beginDrag(ev)
                 }
-                setProgress(dragStartProgress - (ev.x - dragStartX) / width.coerceAtLeast(1))
+                setProgress(dragStartProgress - (along(ev) - dragStart) / dragSize)
             }
 
             MotionEvent.ACTION_UP -> if (dragging) release() else stopTracking()
@@ -143,19 +208,28 @@ class SwipePanelLayout @JvmOverloads constructor(
         return true
     }
 
+    /** Where the touch is along the drag axis. */
+    private fun along(ev: MotionEvent) = if (vertical) ev.y else ev.x
+
     private fun shouldDrag(ev: MotionEvent): Boolean {
         val dx = ev.x - downX
         val dy = ev.y - downY
-        if (abs(dx) <= touchSlop || abs(dx) <= abs(dy)) return false
-        // Leftwards opens (when allowed), rightwards closes
-        return if (dx < 0) progress < 1f && (canOpen || progress > 0f) else progress > 0f
+        val main = if (vertical) dy else dx
+        val cross = if (vertical) dx else dy
+        if (abs(main) <= touchSlop || abs(main) <= abs(cross)) return false
+        // Towards the panel's edge (left or up) opens, when allowed; away from it closes
+        return if (main < 0) progress < 1f && (canOpen || progress > 0f)
+        else progress > 0f && canClose()
     }
 
-    private fun beginDrag(x: Float) {
+    private fun beginDrag(ev: MotionEvent) {
         settleAnimator?.cancel()
+        listener?.onDragStart()
         dragging = true
-        dragStartX = x
+        dragStart = along(ev)
         dragStartProgress = progress
+        // Fixed for the whole drag, so the keyboard coming or going doesn't make it jump
+        dragSize = size.coerceAtLeast(1)
         parent?.requestDisallowInterceptTouchEvent(true)
         setLayers(true)
         applyProgress()
@@ -164,7 +238,7 @@ class SwipePanelLayout @JvmOverloads constructor(
     private fun release() {
         val tracker = velocityTracker
         tracker?.computeCurrentVelocity(1000)
-        val velocity = tracker?.xVelocity ?: 0f
+        val velocity = (if (vertical) tracker?.yVelocity else tracker?.xVelocity) ?: 0f
         stopTracking()
         val open = when {
             velocity < -flingVelocity -> true
@@ -175,6 +249,8 @@ class SwipePanelLayout @JvmOverloads constructor(
     }
 
     private fun settle(open: Boolean, velocity: Float, animate: Boolean) {
+        // Already on its way there: let it finish rather than start over
+        if (animate && !dragging && open == isOpen && settleAnimator?.isRunning == true) return
         dragging = false
         settleAnimator?.cancel()
         if (open != isOpen) {
@@ -182,20 +258,22 @@ class SwipePanelLayout @JvmOverloads constructor(
             listener?.onPanelTarget(open)
         }
         val target = if (open) 1f else 0f
-        if (!animate || !motionEnabled || width == 0 || progress == target) {
+        if (!animate || !motionEnabled || size == 0 || progress == target) {
             setProgress(target)
             setLayers(false)
+            listener?.onPanelSettled(open)
             return
         }
 
         val distance = abs(target - progress)
-        var duration = (resources.getInteger(R.integer.motion_panel) * distance).toLong()
+        var duration = (settleDuration * distance).toLong()
         // A fast swipe finishes about as fast as the finger was going. The curve starts at
         // roughly twice its average speed, hence the 2.
         val towardsTarget = if (open) -velocity else velocity
         if (towardsTarget > 0f)
-            duration = min(duration, (distance * width / towardsTarget * 1000f * 2f).toLong())
+            duration = min(duration, (distance * size / towardsTarget * 1000f * 2f).toLong())
 
+        setLayers(true)
         settleAnimator = ValueAnimator.ofFloat(progress, target).apply {
             this.duration = duration.coerceAtLeast(MIN_SETTLE_MS)
             interpolator = AnimationUtils.loadInterpolator(context, R.interpolator.standard_decelerate)
@@ -207,7 +285,9 @@ class SwipePanelLayout @JvmOverloads constructor(
                 }
 
                 override fun onAnimationEnd(animation: Animator) {
-                    if (!cancelled) setLayers(false)
+                    if (cancelled) return
+                    setLayers(false)
+                    listener?.onPanelSettled(open)
                 }
             })
             start()
@@ -217,21 +297,60 @@ class SwipePanelLayout @JvmOverloads constructor(
     private fun setProgress(value: Float) {
         progress = value.coerceIn(0f, 1f)
         applyProgress()
+        // The mask follows the panel's edge
+        if (screenMask > 0f) invalidate()
+    }
+
+    // The screen is drawn only above the panel, dissolving across the soft edge
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        val panel = getChildAt(1)
+        if (screenMask <= 0f || child !== getChildAt(0) || panel == null || progress <= 0f)
+            return super.drawChild(canvas, child, drawingTime)
+        val edge = panel.top + panel.translationY
+        val w = width.toFloat()
+
+        canvas.save()
+        canvas.clipRect(0f, 0f, w, edge)
+        var more = super.drawChild(canvas, child, drawingTime)
+        canvas.restore()
+
+        val bottom = min(edge + screenMask, height.toFloat())
+        if (bottom > edge) {
+            // An offscreen layer only as big as the soft edge: cheap
+            val layer = canvas.saveLayer(0f, edge, w, bottom, null)
+            more = super.drawChild(canvas, child, drawingTime) || more
+            canvas.translate(0f, edge)
+            canvas.drawRect(0f, 0f, w, screenMask, maskPaint)
+            canvas.restoreToCount(layer)
+        }
+        return more
     }
 
     private fun applyProgress() {
-        val home = getChildAt(0) ?: return
+        val screen = getChildAt(0) ?: return
         val panel = getChildAt(1) ?: return
         val p = progress
-        val w = width.toFloat()
+        val length = size.toFloat()
 
-        home.translationX = -HOME_SHIFT * w * p
-        home.alpha = (1f - p * HOME_FADE).coerceAtLeast(0f)
-        panel.translationX = w * (1f - p)
+        val shift = -screenShift * length * p
+        val panelShift = length * (1f - p)
+        if (vertical) {
+            screen.translationY = shift
+            panel.translationY = panelShift
+        } else {
+            screen.translationX = shift
+            panel.translationX = panelShift
+        }
+        // The zoom keeps pace with the fade, so all of it happens while the screen can be seen
+        val fade = (p * SCREEN_FADE).coerceAtMost(1f)
+        screen.alpha = 1f - fade
+        val scale = 1f - (1f - screenScale) * fade
+        screen.scaleX = scale
+        screen.scaleY = scale
 
         // Whatever is fully off screen leaves touch and accessibility alone
-        val homeVisibility = if (p >= 1f) View.INVISIBLE else View.VISIBLE
-        if (home.visibility != homeVisibility) home.visibility = homeVisibility
+        val screenVisibility = if (p >= 1f) View.INVISIBLE else View.VISIBLE
+        if (screen.visibility != screenVisibility) screen.visibility = screenVisibility
         val panelVisibility = if (p <= 0f && !dragging) View.INVISIBLE else View.VISIBLE
         if (panel.visibility != panelVisibility) panel.visibility = panelVisibility
 
@@ -262,11 +381,13 @@ class SwipePanelLayout @JvmOverloads constructor(
     }
 
     private companion object {
-        /** How far left the home screen drifts as the panel opens, as a share of the width. */
-        const val HOME_SHIFT = 0.25f
+        const val EDGE_END = 0
+        const val EDGE_BOTTOM = 1
 
-        /** The home screen is gone by the time the panel is 1 / HOME_FADE open. */
-        const val HOME_FADE = 1.6f
+        const val DEFAULT_SCREEN_SHIFT = 0.25f
+
+        /** The screen is gone by the time the panel is 1 / SCREEN_FADE open. */
+        const val SCREEN_FADE = 1.6f
         const val FLING_DP_PER_SECOND = 400f
         const val MIN_SETTLE_MS = 120L
     }

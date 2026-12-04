@@ -49,7 +49,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListener {
+class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListener, AppDrawerFragment.Host {
 
     private lateinit var prefs: Prefs
     private val viewModel: MainViewModel by activityViewModels()
@@ -68,6 +68,18 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             else _binding?.homePager?.close()
         }
     }
+
+    private val appListBackCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            _binding?.appListPager?.close()
+        }
+    }
+
+    /** The app list slid up by a swipe up, inside this screen. */
+    private val appList get() = childFragmentManager.findFragmentById(R.id.appList) as? AppDrawerFragment
+
+    /** The app list was opened since it was last built: build it afresh once it's closed. */
+    private var appListStale = false
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentHomeBinding.inflate(inflater, container, false)
@@ -88,19 +100,26 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         initSwipeTouchListener()
         initClickListeners()
         initWidgetsPanel()
+        initAppList()
+        updatePagerGates()
     }
 
     // Home is the only screen with a sharp wallpaper: blur it as home leaves, clear it as
-    // home comes back, in step with the screen transition. The widgets panel keeps it blurred.
+    // home comes back, in step with the screen transition. The widgets panel and the app list
+    // keep it blurred.
     override fun onCreateAnimation(transit: Int, enter: Boolean, nextAnim: Int): Animation? {
-        activity?.window?.let { BackgroundBlur.set(it, on = !enter || viewModel.widgetsPanelOpen) }
+        activity?.window?.let {
+            BackgroundBlur.set(it, on = !enter || viewModel.widgetsPanelOpen || viewModel.appListOpen)
+        }
         return super.onCreateAnimation(transit, enter, nextAnim)
     }
 
     override fun onResume() {
         super.onResume()
-        binding.homePager.canOpen = widgetsOnSwipeLeft()
-        if (!binding.homePager.canOpen && binding.homePager.isOpen) binding.homePager.close(animate = false)
+        if (!widgetsOnSwipeLeft() && binding.homePager.isOpen) binding.homePager.close(animate = false)
+        updatePagerGates()
+        // Not during onResume itself: the list's fragment manager may be busy
+        view?.post { refreshAppList() }
         widgetsPanel?.reload()
         populateHomeScreen(false)
         viewModel.isMaflaDefault()
@@ -228,6 +247,9 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         }
         viewModel.closeWidgetsPanel.observe(viewLifecycleOwner) {
             binding.homePager.close(animate = isResumed)
+        }
+        viewModel.closeAppList.observe(viewLifecycleOwner) {
+            binding.appListPager.close(animate = isResumed)
         }
         // Home button for recents feature disabled
         // viewModel.showRecentApps.observe(viewLifecycleOwner) {
@@ -544,12 +566,12 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
         pager.setScrimColor(
             requireContext().getColorFromAttr(if (blurred) R.attr.primaryShadeDarkColor else R.attr.dialogShadeColor)
         )
-        pager.canOpen = widgetsOnSwipeLeft()
         pager.listener = object : SwipePanelLayout.Listener {
             override fun onPanelTarget(open: Boolean) {
                 viewModel.widgetsPanelOpen = open
                 panelBackCallback.isEnabled = open
-                BackgroundBlur.set(activity.window, open)
+                BackgroundBlur.set(activity.window, open || viewModel.appListOpen)
+                updatePagerGates()
                 if (!open) widgetsPanel?.setEditing(false)
             }
         }
@@ -570,6 +592,106 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
             pager.close()
             true
         }
+    }
+
+    // The app list comes up from the bottom edge just as the widgets panel comes in from the
+    // right one: following the finger, settling open or closed on release
+    private fun initAppList() {
+        val pager = binding.appListPager
+        val activity = requireActivity()
+        val blurred = BackgroundBlur.isAvailable(activity.window)
+        // The scrim the app list has as a screen of its own, deepening as it opens
+        pager.setScrimColor(
+            requireContext().getColorFromAttr(if (blurred) R.attr.primaryShadeDarkColor else R.attr.dialogShadeColor)
+        )
+        // A drag down takes the list away only from its top; further down it scrolls
+        pager.canClose = { appList?.isScrolledToTop() ?: true }
+        pager.listener = object : SwipePanelLayout.Listener {
+            override fun onDragStart() {
+                if (pager.isOpen) appList?.hideKeyboard()
+                else prepareAppList()
+            }
+
+            override fun onPanelTarget(open: Boolean) {
+                viewModel.appListOpen = open
+                appListBackCallback.isEnabled = open
+                BackgroundBlur.set(activity.window, open || viewModel.widgetsPanelOpen)
+                updatePagerGates()
+                if (open) appListStale = true
+                appList?.onShownChanged(open)
+            }
+
+            override fun onPanelSettled(open: Boolean) {
+                // After this frame: closing may come from a tap inside the list itself
+                if (!open) view?.post { refreshAppList() }
+            }
+        }
+        activity.onBackPressedDispatcher.addCallback(viewLifecycleOwner, appListBackCallback)
+        // The list's fragment outlives this view: it's only added the first time
+        if (childFragmentManager.findFragmentById(R.id.appList) == null)
+            childFragmentManager.beginTransaction()
+                .setReorderingAllowed(true)
+                .add(R.id.appList, AppDrawerFragment())
+                .commit()
+        // Coming back from another screen (the group editor) with the list open
+        if (viewModel.appListOpen) pager.open(animate = false)
+
+        ViewCompat.addAccessibilityAction(binding.mainLayout, getString(R.string.open_app_list)) { _, _ ->
+            if (pager.canOpen) openAppList()
+            pager.canOpen
+        }
+        ViewCompat.addAccessibilityAction(binding.appList, getString(R.string.back_to_home)) { _, _ ->
+            pager.close()
+            true
+        }
+    }
+
+    // Swipes that the list didn't follow (a quick, slanted flick) still open it
+    private fun openAppList() {
+        val pager = binding.appListPager
+        if (pager.isOpen || !pager.canOpen) return
+        prepareAppList()
+        pager.open()
+    }
+
+    /** Just before the list starts to show: the apps reloaded, and the list rebuilt if it was used. */
+    private fun prepareAppList() {
+        viewModel.getAppList()
+        refreshAppList()
+    }
+
+    /**
+     * Each opening starts afresh, as when the list was a screen of its own: search cleared,
+     * scrolled to the top. So once used and fully closed, the list's fragment is replaced.
+     */
+    private fun refreshAppList() {
+        val pager = _binding?.appListPager ?: return
+        val fm = childFragmentManager
+        if (pager.progress > 0f || fm.isStateSaved) return
+        // The first one may still be on its way in
+        fm.executePendingTransactions()
+        if (fm.findFragmentById(R.id.appList) != null && !appListStale) return
+        appListStale = false
+        fm.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.appList, AppDrawerFragment())
+            .commitNow()
+    }
+
+    override val appListOpen get() = viewModel.appListOpen
+
+    override fun closeAppList(animate: Boolean): Boolean {
+        val pager = _binding?.appListPager ?: return false
+        if (!pager.isOpen) return false
+        pager.close(animate = animate && isResumed)
+        return true
+    }
+
+    // Only one of the two opens at a time
+    private fun updatePagerGates() {
+        val b = _binding ?: return
+        b.homePager.canOpen = widgetsOnSwipeLeft() && !b.appListPager.isOpen
+        b.appListPager.canOpen = !b.homePager.isOpen
     }
 
     private fun openWidgetPicker() {
@@ -701,7 +823,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
             override fun onSwipeUp() {
                 super.onSwipeUp()
-                showAppList(Constants.FLAG_LAUNCH_APP)
+                openAppList()
             }
 
             override fun onSwipeDown() {
@@ -749,7 +871,7 @@ class HomeFragment : BaseFragment(), View.OnClickListener, View.OnLongClickListe
 
             override fun onSwipeUp() {
                 super.onSwipeUp()
-                showAppList(Constants.FLAG_LAUNCH_APP)
+                openAppList()
             }
 
             override fun onSwipeDown() {

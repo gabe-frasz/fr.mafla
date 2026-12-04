@@ -20,6 +20,23 @@
     <!-- Nearly opaque ground, for things drawn over the list (the app actions row) -->
     <attr name="groundScrimColor" format="color" />
 
+    <declare-styleable name="SwipePanelLayout">
+        <!-- The edge the panel comes in from -->
+        <attr name="panelEdge" format="enum">
+            <enum name="end" value="0" />
+            <enum name="bottom" value="1" />
+        </attr>
+        <!-- How far the screen drifts away as the panel opens, as a share of the panel's length -->
+        <attr name="panelScreenShift" format="float" />
+        <!-- The screen's scale once it has faded out: below 1, it zooms out as it fades -->
+        <attr name="panelScreenScale" format="float" />
+        <!-- Settling after the finger lets go, in ms for the whole way (scaled by the distance left) -->
+        <attr name="panelSettleDuration" format="integer" />
+        <!-- From the bottom edge only: the screen is hidden where the panel covers it, dissolving
+             across a soft edge this tall just inside the panel's top -->
+        <attr name="panelScreenMask" format="dimension" />
+    </declare-styleable>
+
     <declare-styleable name="FadingEdgeLayout">
         <attr name="fadeTop" format="dimension" />
         <attr name="fadeBottom" format="dimension" />

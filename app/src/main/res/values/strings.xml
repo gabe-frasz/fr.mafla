@@ -173,6 +173,7 @@
     <string name="widget_add_failed">Couldn\'t add the widget</string>
     <string name="open_widgets">Open widgets</string>
     <string name="back_to_home">Back to the home screen</string>
+    <string name="open_app_list">Open the app list</string>
     <string name="choose_app">Choose app…</string>
 
 </resources>
