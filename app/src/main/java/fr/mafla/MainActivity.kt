@@ -98,7 +98,10 @@ class MainActivity : AppCompatActivity() {
                     navController.popBackStack()
             }
         }
-        onBackPressedDispatcher.addCallback(this, onBackPressedCallback)
+        // Added once, without a lifecycle owner, so it stays the last resort. Tied to the
+        // activity's lifecycle it would be added again on every start, after the home screen's
+        // own callbacks (closing the widgets panel or the app list), and take back from them.
+        onBackPressedDispatcher.addCallback(onBackPressedCallback)
 
         if (prefs.firstOpen) {
             viewModel.firstOpen(true)
