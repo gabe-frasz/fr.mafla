@@ -20,6 +20,14 @@
     <!-- Nearly opaque ground, for things drawn over the list (the app actions row) -->
     <attr name="groundScrimColor" format="color" />
 
+    <declare-styleable name="SwipePanelLayout">
+        <!-- The edge the panel comes in from -->
+        <attr name="panelEdge" format="enum">
+            <enum name="end" value="0" />
+            <enum name="bottom" value="1" />
+        </attr>
+    </declare-styleable>
+
     <declare-styleable name="FadingEdgeLayout">
         <attr name="fadeTop" format="dimension" />
         <attr name="fadeBottom" format="dimension" />

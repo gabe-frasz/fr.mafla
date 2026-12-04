@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The home screen, with the widgets panel beside it: a sideways drag brings the panel in
-     from the right edge under the finger. -->
+<!-- The home screen, with the widgets panel beside it and the app list below it: a sideways
+     drag brings the panel in from the right edge under the finger, an upwards drag brings the
+     app list up from the bottom edge. -->
 <fr.mafla.ui.widget.SwipePanelLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/appListPager"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:panelEdge="bottom">
+
+<fr.mafla.ui.widget.SwipePanelLayout
     android:id="@+id/homePager"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
@@ -218,5 +226,14 @@
 <include
     android:id="@+id/widgetsPanel"
     layout="@layout/view_widgets_panel" />
+
+</fr.mafla.ui.widget.SwipePanelLayout>
+
+<!-- The app list opened by a swipe up; HomeFragment puts an AppDrawerFragment in it -->
+<androidx.fragment.app.FragmentContainerView
+    android:id="@+id/appList"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:visibility="invisible" />
 
 </fr.mafla.ui.widget.SwipePanelLayout>

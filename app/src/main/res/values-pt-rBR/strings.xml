@@ -155,6 +155,7 @@
     <string name="widget_add_failed">Não deu para adicionar o widget</string>
     <string name="open_widgets">Abrir widgets</string>
     <string name="back_to_home">Voltar à tela inicial</string>
+    <string name="open_app_list">Abrir a lista de apps</string>
     <string name="choose_app">Escolher app…</string>
 
 </resources>

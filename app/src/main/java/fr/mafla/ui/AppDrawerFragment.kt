@@ -58,11 +58,30 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * The app list. It opens as its own screen to pick an app (for a home slot, a gesture...) or to
+ * show hidden apps. To launch apps it lives inside the home screen instead, which slides it up
+ * under the finger: then the home screen is its [Host], and closing it means sliding it away.
+ */
 class AppDrawerFragment : BaseFragment() {
+
+    /** The screen this list lives inside, when it isn't a screen of its own. */
+    interface Host {
+        /** Whether the list is open, or on its way there. */
+        val appListOpen: Boolean
+
+        /** Slides the list away. Returns false when it was already closed or closing. */
+        fun closeAppList(animate: Boolean): Boolean
+    }
 
     private companion object {
         const val NEW_GROUP_ITEM = 10_000
     }
+
+    private val host get() = parentFragment as? Host
+
+    /** On screen, or about to be: always, unless it lives inside the home screen and is closed. */
+    private val shown get() = host?.appListOpen ?: true
 
     private lateinit var prefs: Prefs
     private lateinit var adapter: AppDrawerAdapter
@@ -110,7 +129,9 @@ class AppDrawerFragment : BaseFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         prefs = Prefs(requireContext())
-        applyOverlayScrim(view)
+        // Inside the home screen, the home screen draws the scrim: it deepens as the list opens
+        if (host != null) view.background = null
+        else applyOverlayScrim(view)
         arguments?.let {
             flag = it.getInt(Constants.Key.FLAG, Constants.FLAG_LAUNCH_APP)
             canRename = it.getBoolean(Constants.Key.RENAME, false)
@@ -203,7 +224,7 @@ class AppDrawerFragment : BaseFragment() {
             appClickListener = { appModel ->
                 viewModel.selectedApp(appModel, flag)
                 if (flag == Constants.FLAG_LAUNCH_APP || flag == Constants.FLAG_HIDDEN_APPS)
-                    findNavController().popBackStack(R.id.mainFragment, false)
+                    backToHome()
                 else
                     closeDrawer()
             },
@@ -213,7 +234,7 @@ class AppDrawerFragment : BaseFragment() {
                     it.user,
                     it.appPackage
                 )
-                findNavController().popBackStack(R.id.mainFragment, false)
+                backToHome()
             },
             appDeleteListener = { appModel ->
                 when (appModel) {
@@ -263,7 +284,11 @@ class AppDrawerFragment : BaseFragment() {
                     binding.search.hideKeyboard()
                     prefs.firstHide = false
                     viewModel.showDialog.postValue(Constants.Dialog.HIDDEN)
-                    findNavController().navigate(R.id.action_appListFragment_to_settingsFragment2)
+                    val home = host
+                    if (home != null) {
+                        home.closeAppList(animate = false)
+                        findNavController().navigate(R.id.action_mainFragment_to_settingsFragment)
+                    } else findNavController().navigate(R.id.action_appListFragment_to_settingsFragment2)
                 }
                 viewModel.getAppList()
                 viewModel.getHiddenApps()
@@ -282,7 +307,7 @@ class AppDrawerFragment : BaseFragment() {
             },
             privateSpaceSettingsListener = {
                 viewModel.openPrivateSpaceSettings()
-                findNavController().popBackStack(R.id.mainFragment, false)
+                backToHome()
             },
             appGroupsListener = if (showGroups) { appModel, anchor -> showGroupsMenu(appModel, anchor) } else null,
         )
@@ -312,7 +337,8 @@ class AppDrawerFragment : BaseFragment() {
         binding.recyclerView.recycledViewPool.setMaxRecycledViews(AppDrawerAdapter.VIEW_TYPE_APP, 40)
         if (requireContext().isEinkDisplay())
             binding.recyclerView.overScrollMode = View.OVER_SCROLL_NEVER
-        if (motionEnabled)
+        // Inside the home screen the list rises with the finger instead
+        if (motionEnabled && host == null)
             binding.recyclerView.layoutAnimation =
                 AnimationUtils.loadLayoutAnimation(requireContext(), R.anim.layout_anim_from_bottom)
         binding.recyclerView.addOnItemTouchListener(GroupSwipeListener())
@@ -414,7 +440,7 @@ class AppDrawerFragment : BaseFragment() {
                         if (!recyclerView.canScrollVertically(1))
                             binding.search.hideKeyboard()
                         else if (!recyclerView.canScrollVertically(-1))
-                            if (!onTop && isRemoving.not())
+                            if (!onTop && isRemoving.not() && shown)
                                 binding.search.showKeyboard(prefs.autoShowKeyboard)
                     }
                 }
@@ -571,7 +597,9 @@ class AppDrawerFragment : BaseFragment() {
         binding.search.hideKeyboard()
         try {
             findNavController().navigate(
-                R.id.action_appListFragment_to_groupEditFragment,
+                // Inside the home screen, the list is open again on the way back
+                if (host != null) R.id.action_mainFragment_to_groupEditFragment
+                else R.id.action_appListFragment_to_groupEditFragment,
                 bundleOf(
                     Constants.Key.GROUP_ID to groupId,
                     Constants.Key.PRESELECT_MEMBER to preselectMember,
@@ -781,12 +809,36 @@ class AppDrawerFragment : BaseFragment() {
 
     // Pops only the drawer. A plain popBackStack() from a late overscroll frame could pop the
     // home screen too, leaving a drawer that auto-launch and back can't close (#766)
-    private fun closeDrawer() = findNavController().popBackStack(R.id.appListFragment, true)
+    private fun closeDrawer(): Boolean {
+        host?.let { return it.closeAppList(animate = true) }
+        return findNavController().popBackStack(R.id.appListFragment, true)
+    }
+
+    /** After launching something: the home screen comes back. */
+    private fun backToHome() {
+        val home = host
+        if (home != null) home.closeAppList(animate = true)
+        else findNavController().popBackStack(R.id.mainFragment, false)
+    }
+
+    /** The list can't scroll back up, so a downwards drag can take it away. */
+    fun isScrolledToTop(): Boolean = _binding?.recyclerView?.canScrollVertically(-1) == false
+
+    /** The home screen is sliding this list in ([open] = true) or away. */
+    fun onShownChanged(open: Boolean) {
+        val search = _binding?.search ?: return
+        if (open) search.showKeyboard(prefs.autoShowKeyboard)
+        else search.hideKeyboard()
+    }
+
+    fun hideKeyboard() {
+        _binding?.search?.hideKeyboard()
+    }
 
     override fun onStart() {
         super.onStart()
         cachedIsCjkKeyboard = null
-        binding.search.showKeyboard(prefs.autoShowKeyboard)
+        if (shown) binding.search.showKeyboard(prefs.autoShowKeyboard)
     }
 
     override fun onStop() {

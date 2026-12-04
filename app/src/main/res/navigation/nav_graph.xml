@@ -31,6 +31,14 @@
             app:exitAnim="@anim/fade_exit"
             app:popEnterAnim="@anim/fade_enter"
             app:popExitAnim="@anim/fade_exit" />
+        <!-- From the app list inside the home screen -->
+        <action
+            android:id="@+id/action_mainFragment_to_groupEditFragment"
+            app:destination="@id/groupEditFragment"
+            app:enterAnim="@anim/fade_enter"
+            app:exitAnim="@anim/fade_exit"
+            app:popEnterAnim="@anim/fade_enter"
+            app:popExitAnim="@anim/fade_exit" />
     </fragment>
 
     <fragment

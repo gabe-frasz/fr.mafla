@@ -23,6 +23,11 @@ internal open class ViewSwipeTouchListener(c: Context?, v: View) : OnTouchListen
         when (motionEvent.action) {
             MotionEvent.ACTION_DOWN -> view.isPressed = true
             MotionEvent.ACTION_UP -> view.isPressed = false
+            // A parent took over the touch (the app list following a swipe up): no press, no long press
+            MotionEvent.ACTION_CANCEL -> {
+                view.isPressed = false
+                longPressOn = false
+            }
         }
         return gestureDetector.onTouchEvent(motionEvent)
     }
