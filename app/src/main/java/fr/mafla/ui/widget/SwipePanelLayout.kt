@@ -5,6 +5,13 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -27,6 +34,10 @@ import kotlin.math.min
  * go settles it open or closed (`app:panelSettleDuration`): the way a fast swipe was going, or
  * else whichever side is nearer. A scrim behind both deepens as the panel opens, so the panel
  * reads over any wallpaper.
+ *
+ * A panel from the bottom edge can also hide the screen where it covers it
+ * (`app:panelScreenMask`): the screen dissolves across a soft edge just inside the panel's top,
+ * so the two never show through each other.
  */
 class SwipePanelLayout @JvmOverloads constructor(
     context: Context,
@@ -76,6 +87,12 @@ class SwipePanelLayout @JvmOverloads constructor(
     /** Settling the whole way, in ms. */
     private val settleDuration: Int
 
+    /** The soft edge, inside the panel's top, across which the screen dissolves. 0: no mask. */
+    private val screenMask: Float
+
+    /** Erases the screen under the soft edge: keeps it at the edge's top, none at its bottom. */
+    private val maskPaint = Paint()
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val flingVelocity = FLING_DP_PER_SECOND * resources.displayMetrics.density
     private var velocityTracker: VelocityTracker? = null
@@ -101,7 +118,15 @@ class SwipePanelLayout @JvmOverloads constructor(
             R.styleable.SwipePanelLayout_panelSettleDuration,
             resources.getInteger(R.integer.motion_panel),
         )
+        screenMask =
+            if (vertical) a.getDimension(R.styleable.SwipePanelLayout_panelScreenMask, 0f) else 0f
         a.recycle()
+        if (screenMask > 0f) {
+            maskPaint.shader = LinearGradient(
+                0f, 0f, 0f, screenMask, Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP,
+            )
+            maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
+        }
         background = scrim
         applyProgress()
     }
@@ -248,6 +273,7 @@ class SwipePanelLayout @JvmOverloads constructor(
         if (towardsTarget > 0f)
             duration = min(duration, (distance * size / towardsTarget * 1000f * 2f).toLong())
 
+        setLayers(true)
         settleAnimator = ValueAnimator.ofFloat(progress, target).apply {
             this.duration = duration.coerceAtLeast(MIN_SETTLE_MS)
             interpolator = AnimationUtils.loadInterpolator(context, R.interpolator.standard_decelerate)
@@ -271,6 +297,33 @@ class SwipePanelLayout @JvmOverloads constructor(
     private fun setProgress(value: Float) {
         progress = value.coerceIn(0f, 1f)
         applyProgress()
+        // The mask follows the panel's edge
+        if (screenMask > 0f) invalidate()
+    }
+
+    // The screen is drawn only above the panel, dissolving across the soft edge
+    override fun drawChild(canvas: Canvas, child: View, drawingTime: Long): Boolean {
+        val panel = getChildAt(1)
+        if (screenMask <= 0f || child !== getChildAt(0) || panel == null || progress <= 0f)
+            return super.drawChild(canvas, child, drawingTime)
+        val edge = panel.top + panel.translationY
+        val w = width.toFloat()
+
+        canvas.save()
+        canvas.clipRect(0f, 0f, w, edge)
+        var more = super.drawChild(canvas, child, drawingTime)
+        canvas.restore()
+
+        val bottom = min(edge + screenMask, height.toFloat())
+        if (bottom > edge) {
+            // An offscreen layer only as big as the soft edge: cheap
+            val layer = canvas.saveLayer(0f, edge, w, bottom, null)
+            more = super.drawChild(canvas, child, drawingTime) || more
+            canvas.translate(0f, edge)
+            canvas.drawRect(0f, 0f, w, screenMask, maskPaint)
+            canvas.restoreToCount(layer)
+        }
+        return more
     }
 
     private fun applyProgress() {
