@@ -22,9 +22,11 @@ import kotlin.math.min
  * Holds a screen (first child) and a panel (second child) that a drag brings in over it. The
  * panel comes in from the right edge (`app:panelEdge="end"`, the default: a sideways drag) or
  * from the bottom edge (`app:panelEdge="bottom"`: an upwards drag), under the finger, while the
- * screen drifts a quarter of the way the other way and fades out. Letting go settles it open or
- * closed: the way a fast swipe was going, or else whichever side is nearer. A scrim behind both
- * deepens as the panel opens, so the panel reads over any wallpaper.
+ * screen fades out. By default the screen also drifts a quarter of the way the other way
+ * (`app:panelScreenShift`); it can zoom out a little instead (`app:panelScreenScale`). Letting
+ * go settles it open or closed (`app:panelSettleDuration`): the way a fast swipe was going, or
+ * else whichever side is nearer. A scrim behind both deepens as the panel opens, so the panel
+ * reads over any wallpaper.
  */
 class SwipePanelLayout @JvmOverloads constructor(
     context: Context,
@@ -65,6 +67,15 @@ class SwipePanelLayout @JvmOverloads constructor(
     /** The panel moves up and down (from the bottom edge) rather than sideways. */
     private val vertical: Boolean
 
+    /** How far the screen drifts away as the panel opens, as a share of the panel's length. */
+    private val screenShift: Float
+
+    /** The screen's scale once it has faded out. */
+    private val screenScale: Float
+
+    /** Settling the whole way, in ms. */
+    private val settleDuration: Int
+
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val flingVelocity = FLING_DP_PER_SECOND * resources.displayMetrics.density
     private var velocityTracker: VelocityTracker? = null
@@ -84,6 +95,12 @@ class SwipePanelLayout @JvmOverloads constructor(
     init {
         val a = context.obtainStyledAttributes(attrs, R.styleable.SwipePanelLayout, defStyleAttr, 0)
         vertical = a.getInt(R.styleable.SwipePanelLayout_panelEdge, EDGE_END) == EDGE_BOTTOM
+        screenShift = a.getFloat(R.styleable.SwipePanelLayout_panelScreenShift, DEFAULT_SCREEN_SHIFT)
+        screenScale = a.getFloat(R.styleable.SwipePanelLayout_panelScreenScale, 1f)
+        settleDuration = a.getInteger(
+            R.styleable.SwipePanelLayout_panelSettleDuration,
+            resources.getInteger(R.integer.motion_panel),
+        )
         a.recycle()
         background = scrim
         applyProgress()
@@ -224,7 +241,7 @@ class SwipePanelLayout @JvmOverloads constructor(
         }
 
         val distance = abs(target - progress)
-        var duration = (resources.getInteger(R.integer.motion_panel) * distance).toLong()
+        var duration = (settleDuration * distance).toLong()
         // A fast swipe finishes about as fast as the finger was going. The curve starts at
         // roughly twice its average speed, hence the 2.
         val towardsTarget = if (open) -velocity else velocity
@@ -262,16 +279,21 @@ class SwipePanelLayout @JvmOverloads constructor(
         val p = progress
         val length = size.toFloat()
 
-        val screenShift = -HOME_SHIFT * length * p
+        val shift = -screenShift * length * p
         val panelShift = length * (1f - p)
         if (vertical) {
-            screen.translationY = screenShift
+            screen.translationY = shift
             panel.translationY = panelShift
         } else {
-            screen.translationX = screenShift
+            screen.translationX = shift
             panel.translationX = panelShift
         }
-        screen.alpha = (1f - p * HOME_FADE).coerceAtLeast(0f)
+        // The zoom keeps pace with the fade, so all of it happens while the screen can be seen
+        val fade = (p * SCREEN_FADE).coerceAtMost(1f)
+        screen.alpha = 1f - fade
+        val scale = 1f - (1f - screenScale) * fade
+        screen.scaleX = scale
+        screen.scaleY = scale
 
         // Whatever is fully off screen leaves touch and accessibility alone
         val screenVisibility = if (p >= 1f) View.INVISIBLE else View.VISIBLE
@@ -309,11 +331,10 @@ class SwipePanelLayout @JvmOverloads constructor(
         const val EDGE_END = 0
         const val EDGE_BOTTOM = 1
 
-        /** How far the screen drifts away as the panel opens, as a share of the panel's length. */
-        const val HOME_SHIFT = 0.25f
+        const val DEFAULT_SCREEN_SHIFT = 0.25f
 
-        /** The screen is gone by the time the panel is 1 / HOME_FADE open. */
-        const val HOME_FADE = 1.6f
+        /** The screen is gone by the time the panel is 1 / SCREEN_FADE open. */
+        const val SCREEN_FADE = 1.6f
         const val FLING_DP_PER_SECOND = 400f
         const val MIN_SETTLE_MS = 120L
     }
