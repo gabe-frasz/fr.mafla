@@ -16,3 +16,5 @@
 .externalNativeBuild
 .cxx
 google-services.json
+*.keystore
+!/app/debug.keystore
