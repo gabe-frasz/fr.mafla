@@ -11,6 +11,8 @@ Nasceu como fork do [Olauncher](https://github.com/tanujnotes/Olauncher), de [@t
 ./gradlew assembleRelease   # APK de release (fr.mafla)
 ```
 
+O CI gera os dois APKs. O de release sai assinado com a chave guardada nos secrets `RELEASE_KEYSTORE_BASE64` e `RELEASE_KEYSTORE_PASSWORD`; sem ela, o build local sai sem assinatura.
+
 ## Relação com o Olauncher
 
 O Mafla não acompanha mais o upstream automaticamente. Para consultar e trazer fixes pontuais:

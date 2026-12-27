@@ -34,12 +34,24 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // The release key never lives in the repo. CI passes it through the environment; without
+        // it (forks, local checkouts) the release build still runs but comes out unsigned.
+        if (System.getenv('RELEASE_KEYSTORE_FILE')) {
+            release {
+                storeFile file(System.getenv('RELEASE_KEYSTORE_FILE'))
+                storeType 'pkcs12'
+                storePassword System.getenv('RELEASE_KEYSTORE_PASSWORD')
+                keyAlias 'mafla'
+                keyPassword System.getenv('RELEASE_KEYSTORE_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
         release {
             debuggable false
             minifyEnabled true
+            signingConfig signingConfigs.findByName('release')
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {

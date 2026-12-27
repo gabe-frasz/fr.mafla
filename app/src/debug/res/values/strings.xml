@@ -1,0 +1,4 @@
+<resources>
+    <!-- Tells the debug build apart from the release one when both are installed -->
+    <string name="app_name" translatable="false">Mafla Debug</string>
+</resources>
